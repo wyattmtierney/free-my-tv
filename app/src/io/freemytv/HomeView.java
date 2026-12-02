@@ -156,6 +156,10 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private static final String[] SPORTS_SHORT = {"WHITECAPS", "BC LIONS", "RAPTORS", "CANUCKS"};
     private static final String[] SPORTS_KEYS = {"Whitecaps", "BC Lions", "Raptors", "Canucks"};
     private static final int[] SPORTS_COLORS = {0xFF56B4E9, 0xFFF36F21, 0xFFCE1141, 0xFF00843D};
+    // Harbour: a game-night line beside the title when a followed team is live or plays later today.
+    private static final int HARBOUR_ACCENT = 0xFF7FD6C8;
+    private final Paint tonightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private String tonightText = "";
     private Shader lightGradient;
 
     // Shelf
@@ -434,6 +438,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         lastStep = 0;
         data.addListener(this);
         sportsScores.addListener(this);
+        refreshTonight();
         recs.addListener(this);
         data.refreshIfStale();
         sportsScores.refreshIfStale();
@@ -532,6 +537,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     @Override public void onScores() {
         wake();
+        refreshTonight();
         heroLayer.invalidate();
         drawerDirty = true;
         drawerLayer.invalidate();
@@ -724,6 +730,9 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         if (updateClock()) {
             layoutStatus();
             status.invalidate();
+            String before = tonightText;
+            refreshTonight();
+            if (!before.equals(tonightText)) heroLayer.invalidate();
             if (hero != null && hero.clock) {
                 refreshHero(false);
                 heroLayer.invalidate();
@@ -814,6 +823,31 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         clockText = Ui.clock(now);
         dateText = Ui.date(now);
         return true;
+    }
+
+    /** "LIVE · Canucks 2-1 Oilers · 2nd" or "TONIGHT · 7:00 PM · Canucks vs Oilers"; empty without a game today. */
+    private void refreshTonight() {
+        String next = "";
+        long now = System.currentTimeMillis();
+        java.util.Calendar today = java.util.Calendar.getInstance(), when = java.util.Calendar.getInstance();
+        for (String key : SPORTS_KEYS) {
+            SportsScores.Game g = sportsScores.game(key);
+            if (g == null || g.opponent.isEmpty()) continue;
+            if (g.state.equals("LIVE")) {
+                next = Ui.trf("LIVE · {team} {score} {opponent} · {detail}",
+                        "team", g.key, "score", g.score, "opponent", g.opponent, "detail", g.detail);
+                break;
+            }
+            if (next.isEmpty() && g.state.equals("UP NEXT") && g.start > now) {
+                when.setTimeInMillis(g.start);
+                if (when.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR)
+                        && when.get(java.util.Calendar.DAY_OF_YEAR) == today.get(java.util.Calendar.DAY_OF_YEAR)) {
+                    next = Ui.trf("TONIGHT · {time} · {team} vs {opponent}",
+                            "time", Ui.time(g.start), "team", g.key, "opponent", g.opponent);
+                }
+            }
+        }
+        tonightText = next;
     }
 
     private void updatePalette() {
@@ -958,7 +992,7 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
 
     /** Day or night right now (from the sun at your location); `animate`: with the transition. */
     private void checkNight(boolean animate) {
-        boolean want = data.isNight(System.currentTimeMillis());
+        boolean want = true;   // Harbour: the dark look all day (was data.isNight, from sunset to sunrise)
         if (want == nightTarget) return;
         nightTarget = want;
         if (animate && running) {
@@ -2956,6 +2990,14 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
         }
         String hello = Ui.tr("For You");
         c.drawText(hello, MARGIN * k - Ui.leftBearing(lTitle, hello), L_TITLE_BASE * k, lTitle);
+        if (!tonightText.isEmpty()) {
+            tonightPaint.setTypeface(lTabOn.getTypeface());
+            tonightPaint.setTextSize(28 * k);
+            tonightPaint.setLetterSpacing(0.06f);
+            tonightPaint.setColor(HARBOUR_ACCENT);
+            float x = MARGIN * k + lTitle.measureText(hello) + 40 * k;
+            c.drawText(tonightText, x, (L_TITLE_BASE - 8) * k, tonightPaint);
+        }
         // Text tabs (the selected one in bold, in the main text color); with focus on the tabs, the selected one gets
         // the white pill with a shadow and grows a little (the tvOS focus).
         float focus = Ui.clamp(topFocus[tab].value);
@@ -2973,11 +3015,11 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
                     shadows.draw(c, tmp, rr, SHADOW_BLUR * k, shadow);
                 }
                 fill.setShader(null);
-                fill.setColor(Ui.alpha(blend(0xFFCE1141, 0xFF8E0C2C, dark()), focus));
+                fill.setColor(Ui.alpha(WHITE, focus));   // Harbour focus: a white pill
                 c.drawRoundRect(cell, rr, rr, fill);
             }
             Paint p = i == tab ? lTabOn : lTab;
-            if (i == tab) lTabOn.setColor(blend(tone(L_INK, WHITE), WHITE, focus));   // white on the Raptors-red focus tab
+            if (i == tab) lTabOn.setColor(blend(tone(L_INK, WHITE), INK, focus));   // dark text on the white focus pill
             c.drawText(tabs()[i], r.centerX() - p.measureText(tabs()[i]) / 2, r.centerY() + Ui.halfCap(p), p);
         }
         int top = -1;
