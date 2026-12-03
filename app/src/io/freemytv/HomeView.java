@@ -152,13 +152,30 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
     private Paint lTitle, lTab, lTabOn, lCardTitle, lCardMeta, lQuote, lTip, lDate, lClock, lWeather, lClockQuote;
     private final Paint sportsPanel = new Paint(Paint.ANTI_ALIAS_FLAG), sportsAccent = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Paint sportsLabel, sportsTeam, sportsNamePaint, sportsDetailPaint, sportsScorePaint;
-    private static final String[] SPORTS_TEAMS = {"VANCOUVER WHITECAPS", "BC LIONS", "TORONTO RAPTORS", "VANCOUVER CANUCKS"};
-    private static final String[] SPORTS_SHORT = {"WHITECAPS", "BC LIONS", "RAPTORS", "CANUCKS"};
-    private static final String[] SPORTS_KEYS = {"Whitecaps", "BC Lions", "Raptors", "Canucks"};
-    private static final int[] SPORTS_COLORS = {0xFF56B4E9, 0xFFF36F21, 0xFFCE1141, 0xFF00843D};
+    // The followed teams (config.properties `teams=`, see Teams): full name, short name, key and color.
+    private static final String[] SPORTS_TEAMS, SPORTS_SHORT, SPORTS_KEYS;
+    private static final int[] SPORTS_COLORS;
+    static {
+        List<Teams.Team> followed = Teams.list();
+        int n = followed.size();
+        SPORTS_TEAMS = new String[n];
+        SPORTS_SHORT = new String[n];
+        SPORTS_KEYS = new String[n];
+        SPORTS_COLORS = new int[n];
+        for (int i = 0; i < n; i++) {
+            Teams.Team t = followed.get(i);
+            SPORTS_TEAMS[i] = t.name.toUpperCase(java.util.Locale.ROOT);
+            SPORTS_SHORT[i] = t.key.toUpperCase(java.util.Locale.ROOT);
+            SPORTS_KEYS[i] = t.key;
+            SPORTS_COLORS[i] = t.color;
+        }
+    }
     // Harbour: a game-night line beside the title when a followed team is live or plays later today.
     private static final int HARBOUR_ACCENT = 0xFF7FD6C8;
     private final Paint tonightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    // Harbour focus: a white ring outside the focused shelf tile, with a gap of the background between.
+    private final Paint focusRing = new Paint(Paint.ANTI_ALIAS_FLAG);
+    { focusRing.setStyle(Paint.Style.STROKE); }
     private String tonightText = "";
     private Shader lightGradient;
 
@@ -1439,6 +1456,13 @@ final class HomeView extends ViewGroup implements Choreographer.FrameCallback, H
             drawLogo(c, it, cell, s, 0);
         } else {
             if (it.tile != null) roundImage(c, it.tile, cell, r);
+        }
+        if (fc > 0.01f && i != liftIndex) {
+            focusRing.setStrokeWidth(4 * k);
+            focusRing.setColor(Ui.alpha(WHITE, fc));
+            tmp.set(cell);
+            tmp.inset(-6 * k, -6 * k);
+            c.drawRoundRect(tmp, r + 6 * k, r + 6 * k, focusRing);
         }
     }
 

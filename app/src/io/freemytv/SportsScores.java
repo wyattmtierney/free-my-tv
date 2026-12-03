@@ -60,8 +60,8 @@ final class SportsScores {
 
         String oddsText() {
             if (odds.isEmpty()) return "";
-            String abbreviation = key.equals("Raptors") ? "TOR" : key.equals("Canucks") || key.equals("Whitecaps") ? "VAN"
-                    : key.equals("BC Lions") ? "BC" : key.toUpperCase(Locale.ROOT);
+            Teams.Team t = Teams.byKey(key);
+            String abbreviation = t != null ? t.abbr : key.toUpperCase(Locale.ROOT);
             return abbreviation + " " + odds;
         }
 
@@ -76,7 +76,6 @@ final class SportsScores {
         }
     }
 
-    private static final String[] KEYS = {"Whitecaps", "BC Lions", "Raptors", "Canucks"};
     private static final long REFRESH_MS = 60_000L, RETRY_MS = 120_000L;
     // Four sport requests every eight hours stays under The Odds API's 500 free monthly credits, with room to spare.
     private static final long ODDS_REFRESH_MS = 8 * 3600_000L;
@@ -125,30 +124,30 @@ final class SportsScores {
         fetching = true;
         io.execute(() -> {
             try {
-                int seasonEndYear = seasonEndYear();
-                Future<Game> whitecaps = io.submit(() -> fetchSafely("Whitecaps",
-                        () -> fetchEspn("Whitecaps", "soccer", "usa.1", "9727", currentYear())));
-                Future<Game> lions = io.submit(() -> fetchSafely("BC Lions", SportsScores::fetchCfl));
-                Future<Game> raptors = io.submit(() -> fetchSafely("Raptors",
-                        () -> fetchEspn("Raptors", "basketball", "nba", "28", seasonEndYear)));
-                Future<Game> canucks = io.submit(() -> fetchSafely("Canucks",
-                        () -> fetchEspn("Canucks", "hockey", "nhl", "22", seasonEndYear)));
+                List<Teams.Team> teams = Teams.list();
+                List<Future<Game>> pending = new ArrayList<>();
+                for (Teams.Team t : teams) {
+                    if (t.cfl()) pending.add(io.submit(() -> fetchSafely(t.key, () -> fetchCfl(t.key, t.id, t.name))));
+                    else pending.add(io.submit(() -> fetchSafely(t.key,
+                            () -> fetchEspn(t.key, t.sport, t.league, t.id, season(t.sport)))));
+                }
                 List<Game> next = new ArrayList<>();
-                next.add(await(whitecaps, "Whitecaps"));
-                next.add(await(lions, "BC Lions"));
-                next.add(await(raptors, "Raptors"));
-                next.add(await(canucks, "Canucks"));
+                for (int i = 0; i < teams.size(); i++) next.add(await(pending.get(i), teams.get(i).key));
                 boolean oddsDue = !Config.ODDS_API_KEY.trim().isEmpty()
                         && (now - cache.getLong("oddsAt", 0) >= ODDS_REFRESH_MS || now < cache.getLong("oddsAt", 0));
                 if (oddsDue) {
-                    Future<String> whitecapsOdds = io.submit(() -> oddsSafely(next.get(0), "soccer_usa_mls", "Vancouver Whitecaps"));
-                    Future<String> lionsOdds = io.submit(() -> oddsSafely(next.get(1), "americanfootball_cfl", "BC Lions"));
-                    Future<String> raptorsOdds = io.submit(() -> oddsSafely(next.get(2), "basketball_nba", "Toronto Raptors"));
-                    Future<String> canucksOdds = io.submit(() -> oddsSafely(next.get(3), "icehockey_nhl", "Vancouver Canucks"));
-                    next.set(0, withOdds(next.get(0), awaitOdds(whitecapsOdds), now));
-                    next.set(1, withOdds(next.get(1), awaitOdds(lionsOdds), now));
-                    next.set(2, withOdds(next.get(2), awaitOdds(raptorsOdds), now));
-                    next.set(3, withOdds(next.get(3), awaitOdds(canucksOdds), now));
+                    List<Future<String>> odds = new ArrayList<>();
+                    for (int i = 0; i < teams.size(); i++) {
+                        Teams.Team t = teams.get(i);
+                        Game g = next.get(i);
+                        String sport = t.oddsSport();
+                        odds.add(sport.isEmpty() ? null : io.submit(() -> oddsSafely(g, sport, t.name)));
+                    }
+                    for (int i = 0; i < teams.size(); i++) {
+                        Future<String> f = odds.get(i);
+                        next.set(i, f == null ? retainOdds(next.get(i), game(next.get(i).key))
+                                : withOdds(next.get(i), awaitOdds(f), now));
+                    }
                     cache.edit().putLong("oddsAt", now).apply();
                 } else {
                     for (int i = 0; i < next.size(); i++) next.set(i, retainOdds(next.get(i), game(next.get(i).key)));
@@ -345,7 +344,11 @@ final class SportsScores {
                 : new Game(key, "", "—", "NO GAME", "No game scheduled", 0);
     }
 
-    private static Game fetchCfl() throws Exception {
+    /** One CFL team from the league's own feed: by squad id when given (BC Lions = 93775), else by name. */
+    private static Game fetchCfl(String key, String squadId, String teamName) throws Exception {
+        int wanted = -1;
+        try { if (!squadId.isEmpty()) wanted = Integer.parseInt(squadId); } catch (NumberFormatException ignored) {}
+        String name = teamName.toLowerCase(Locale.ROOT);
         JSONArray rounds = new JSONArray(get(CFL_URL));
         long now = System.currentTimeMillis();
         Game live = null, upcoming = null, finalGame = null;
@@ -358,8 +361,11 @@ final class SportsScores {
                 if (game == null) continue;
                 JSONObject home = game.optJSONObject("homeSquad"), away = game.optJSONObject("awaySquad");
                 if (home == null || away == null) continue;
-                boolean isHome = home.optInt("id", -1) == 93775;
-                if (!isHome && away.optInt("id", -1) != 93775) continue;
+                boolean isHome = wanted >= 0 ? home.optInt("id", -1) == wanted
+                        : home.optString("name").toLowerCase(Locale.ROOT).contains(name);
+                boolean isAway = wanted >= 0 ? away.optInt("id", -1) == wanted
+                        : away.optString("name").toLowerCase(Locale.ROOT).contains(name);
+                if (!isHome && !isAway) continue;
                 JSONObject own = isHome ? home : away, other = isHome ? away : home;
                 long start = parseDate(game.optString("date"));
                 String status = game.optString("status").toLowerCase(Locale.ROOT);
@@ -374,19 +380,19 @@ final class SportsScores {
                     String detail = "LIVE";
                     if (period != null && period != JSONObject.NULL) detail = "Q" + String.valueOf(period);
                     if (clock instanceof String && !((String) clock).isEmpty()) detail += " · " + clock;
-                    live = new Game("BC Lions", opponent, score, "LIVE", detail, start);
+                    live = new Game(key, opponent, score, "LIVE", detail, start);
                     break;
                 } else if (start > now && (upcoming == null || start < upcoming.start)) {
-                    upcoming = new Game("BC Lions", opponent, "—", "UP NEXT", formatStart(start), start);
+                    upcoming = new Game(key, opponent, "—", "UP NEXT", formatStart(start), start);
                 } else if (completed && start > 0 && start <= now
                         && (finalGame == null || start > finalGame.start)) {
-                    finalGame = new Game("BC Lions", opponent, score, "FINAL", "Final", start);
+                    finalGame = new Game(key, opponent, score, "FINAL", "Final", start);
                 }
             }
             if (live != null) break;
         }
         return live != null ? live : upcoming != null ? upcoming : finalGame != null ? finalGame
-                : new Game("BC Lions", "", "—", "NO GAME", "No game scheduled", 0);
+                : new Game(key, "", "—", "NO GAME", "No game scheduled", 0);
     }
 
     private static String scoreText(Object value) {
@@ -420,6 +426,19 @@ final class SportsScores {
     }
 
     private static int currentYear() { return Calendar.getInstance().get(Calendar.YEAR); }
+
+    /** ESPN's season id: the calendar year for soccer and baseball, the starting year for football (autumn into
+     *  winter), the ending year for basketball and hockey (seasons that cross New Year's and start in autumn). */
+    private static int season(String sport) {
+        switch (sport) {
+            case "soccer": case "baseball": return currentYear();
+            case "football": {
+                Calendar c = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+                return c.get(Calendar.MONTH) < Calendar.MARCH ? c.get(Calendar.YEAR) - 1 : c.get(Calendar.YEAR);
+            }
+            default: return seasonEndYear();
+        }
+    }
 
     /** NBA and NHL season IDs use the ending year; the new season begins in the summer/autumn. */
     private static int seasonEndYear() {

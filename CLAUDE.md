@@ -25,6 +25,8 @@ before you do it, and let them do the taps on the TV.
    - Windows: Git Bash (what Claude Code runs there; `build.sh` handles it) or WSL, then as on Linux.
 3. **Settings:** run `./build.sh` once; it creates `config.properties`. Fill in `latitude` and `longitude` (decimal
    degrees) and `city` for their city, `tmdb_region` (two-letter country), `show_crypto`, `currency` and `temperature` to match.
+   For the scoreboard, `teams=` takes up to four teams; `python3 tools/espn_teams.py <sport> <league> [name]` prints
+   ready-made entries from ESPN (`--leagues <sport>` lists a sport's league slugs). Empty keeps the four defaults.
 4. **The TMDB key is theirs and secret.** Ask them to create one (free: themoviedb.org → Settings → API) and paste it
    after `tmdb_key=` in `config.properties` themselves. Don't ask for it in the chat, never print it, never commit
    it. If they paste it in the chat anyway, put it only in `config.properties`.
